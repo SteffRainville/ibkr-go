@@ -239,6 +239,7 @@ type Session struct {
 	scanner  scanTracker
 	optChain optionChainTracker
 	optQuery optionQueryTracker
+	hours    hoursTracker
 	onDemand onDemandTracker
 	acct     acctTracker
 

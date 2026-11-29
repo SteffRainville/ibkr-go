@@ -27,6 +27,9 @@ func (s *Session) ContractDetails(reqID int64, contractDetails *ibapi.ContractDe
 	if s.handleOptionQueryContractDetails(reqID, contractDetails) {
 		return
 	}
+	if s.handleHoursContractDetails(reqID, contractDetails) {
+		return
+	}
 
 	s.scanner.mu.Lock()
 	entry, ok := s.scanner.cdData[reqID]
@@ -89,6 +92,9 @@ func (s *Session) ContractDetailsEnd(reqID int64) {
 		return
 	}
 	if s.handleOptionQueryContractDetailsEnd(reqID) {
+		return
+	}
+	if s.handleHoursContractDetailsEnd(reqID) {
 		return
 	}
 
