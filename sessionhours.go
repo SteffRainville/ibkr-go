@@ -131,11 +131,17 @@ type hoursReq struct {
 	done    chan struct{}
 }
 
-// RequestSessionHours asks IB for contract's regular trading hours — the days
-// IB lists, typically about a week ahead, holidays and early closes included.
-// Blocks until IB answers or ctx ends; an unknown contract is reported by IB as
-// an error on the request, which surfaces here as ctx's deadline.
-func (s *Session) RequestSessionHours(ctx context.Context, contract *ibapi.Contract) ([]SessionDay, error) {
+// SessionHours is a contract's hours as IB lists them, typically about a week
+// ahead, holidays and early closes included.
+type SessionHours struct {
+	Regular  []SessionDay // ContractDetails.LiquidHours: the regular session
+	Extended []SessionDay // ContractDetails.TradingHours: pre- and post-market included
+}
+
+// RequestSessionHours asks IB for contract's regular and extended trading
+// hours. Blocks until IB answers or ctx ends; an unknown contract is reported
+// by IB as an error on the request, which surfaces here as ctx's deadline.
+func (s *Session) RequestSessionHours(ctx context.Context, contract *ibapi.Contract) (SessionHours, error) {
 	req := &hoursReq{done: make(chan struct{})}
 	s.hours.mu.Lock()
 	if s.hours.reqs == nil {
@@ -153,12 +159,20 @@ func (s *Session) RequestSessionHours(ctx context.Context, contract *ibapi.Contr
 		s.hours.mu.Lock()
 		delete(s.hours.reqs, reqID)
 		s.hours.mu.Unlock()
-		return nil, ctx.Err()
+		return SessionHours{}, ctx.Err()
 	}
 	if req.details == nil {
-		return nil, fmt.Errorf("no contract details for %s %s", contract.Symbol, contract.SecType)
+		return SessionHours{}, fmt.Errorf("no contract details for %s %s", contract.Symbol, contract.SecType)
 	}
-	return ParseLiquidHours(req.details.LiquidHours, req.details.TimeZoneID)
+	regular, err := ParseLiquidHours(req.details.LiquidHours, req.details.TimeZoneID)
+	if err != nil {
+		return SessionHours{}, fmt.Errorf("liquid hours: %w", err)
+	}
+	extended, err := ParseLiquidHours(req.details.TradingHours, req.details.TimeZoneID)
+	if err != nil {
+		return SessionHours{}, fmt.Errorf("trading hours: %w", err)
+	}
+	return SessionHours{Regular: regular, Extended: extended}, nil
 }
 
 // handleHoursContractDetails keeps the first match for a RequestSessionHours
