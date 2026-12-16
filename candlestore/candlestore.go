@@ -20,9 +20,19 @@
 //
 //     The pending candle is finalised (moved to history) when a tick with a new
 //     bar-start timestamp arrives.
+//
+// A symbol's history holds one candle per bar-start timestamp, oldest first
+// (see put). A keepUpToDate request's backfill ends with the bar still
+// forming, and its live updates repeat that timestamp, so finalising it
+// replaces the backfilled copy rather than adding a second one; two streams
+// writing one key (an option chart subscribed twice) interleave into one
+// ordered series instead of two. Chart clients hand the derived series (MACD,
+// VWAP, RSI) to Lightweight Charts as computed, and duplicated or out-of-order
+// times there corrupt its time index ("Value is null", 2026-12-16).
 package candlestore
 
 import (
+	"sort"
 	"sync"
 	"time"
 )
@@ -55,8 +65,8 @@ type inProgress struct {
 }
 
 // Store is a thread-safe in-memory store of completed candles.
-// Candles are appended in chronological order as they arrive; no sorting is
-// performed. The store is never persisted — it resets on every IB reconnect.
+// Each symbol's candles are kept in ascending time order, one per timestamp
+// (see put). The store is never persisted — it resets on every IB reconnect.
 type Store struct {
 	mu      sync.RWMutex
 	candles map[string][]Candle    // symbol → completed candles (oldest first)
@@ -87,8 +97,30 @@ func (s *Store) AddHistorical(symbol, dateStr string, open, high, low, close_, v
 		Count:     count,
 	}
 	s.mu.Lock()
-	s.candles[symbol] = append(s.candles[symbol], c)
+	s.put(symbol, c)
 	s.mu.Unlock()
+}
+
+// put stores c in symbol's history, keeping it ascending with one candle per
+// timestamp: a candle after the last is appended (the usual case), one whose
+// time is already present replaces that candle (a later copy of a bar is the
+// more complete one), and an earlier one is inserted in place. Caller holds mu.
+func (s *Store) put(symbol string, c Candle) {
+	list := s.candles[symbol]
+	n := len(list)
+	if n == 0 || c.Timestamp.After(list[n-1].Timestamp) {
+		s.candles[symbol] = append(list, c)
+		return
+	}
+	i := sort.Search(n, func(i int) bool { return !list[i].Timestamp.Before(c.Timestamp) })
+	if list[i].Timestamp.Equal(c.Timestamp) {
+		list[i] = c
+		return
+	}
+	list = append(list, Candle{})
+	copy(list[i+1:], list[i:])
+	list[i] = c
+	s.candles[symbol] = list
 }
 
 // UpdateLive incorporates one 5-second HistoricalDataUpdate tick into the
@@ -108,7 +140,7 @@ func (s *Store) UpdateLive(symbol, dateStr string, open, high, low, close_, volu
 
 	// Bar boundary — finalise the previous pending candle.
 	if prev != nil && prev.ts != dateStr {
-		s.candles[symbol] = append(s.candles[symbol], finalize(symbol, prev))
+		s.put(symbol, finalize(symbol, prev))
 		prev = nil
 		finalized = true
 	}
@@ -185,6 +217,16 @@ func (s *Store) Pending(symbol string) (Candle, bool) {
 		return Candle{}, false
 	}
 	return finalize(symbol, p), true
+}
+
+// Clear drops symbol's candles and its pending bar — for a key about to be
+// filled again from scratch by a new stream, so nothing of the previous one
+// (its history, an unfinished bar it left behind) leaks into the new series.
+func (s *Store) Clear(symbol string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.candles, symbol)
+	delete(s.pending, symbol)
 }
 
 // Reset clears all accumulated candles and pending bars for a new IB session.

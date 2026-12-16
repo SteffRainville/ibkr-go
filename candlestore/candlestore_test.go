@@ -1,6 +1,7 @@
 package candlestore
 
 import (
+	"fmt"
 	"math"
 	"testing"
 )
@@ -81,7 +82,7 @@ func TestUpdateLive(t *testing.T) {
 func TestLast(t *testing.T) {
 	s := New()
 	for i := range 5 {
-		s.AddHistorical("TQQQ", ts0, float64(i), float64(i), float64(i), float64(i), 0, 0, 0)
+		s.AddHistorical("TQQQ", fmt.Sprintf("2026-04-09 09:4%d:00", i), float64(i), float64(i), float64(i), float64(i), 0, 0, 0)
 	}
 	got := s.Last("TQQQ", 3)
 	if len(got) != 3 {
@@ -100,5 +101,67 @@ func TestLen(t *testing.T) {
 	s.AddHistorical("TQQQ", ts0, 1, 1, 1, 1, 0, 0, 0)
 	if s.Len("TQQQ") != 1 {
 		t.Error("expected 1 after one add")
+	}
+}
+
+// TestKeepUpToDateSeam: a keepUpToDate backfill ends with the bar still forming
+// and the live updates repeat its timestamp. Finalising it must replace the
+// backfilled copy, not add a second candle at the same time.
+func TestKeepUpToDateSeam(t *testing.T) {
+	s := New()
+	s.AddHistorical("OPT", ts0, 1.00, 1.10, 0.90, 1.05, 0, 0, 0) // partial bar from the backfill
+	s.UpdateLive("OPT", ts0, 1.00, 1.30, 0.90, 1.25, 0, 0, 0)
+	s.UpdateLive("OPT", ts1, 1.25, 1.25, 1.25, 1.25, 0, 0, 0) // finalises ts0
+
+	c := s.Candles("OPT")
+	if len(c) != 1 {
+		t.Fatalf("want 1 candle at the seam, got %d: %+v", len(c), c)
+	}
+	if c[0].Close != 1.25 || c[0].High != 1.30 {
+		t.Errorf("the live bar must replace the backfilled one, got %+v", c[0])
+	}
+}
+
+// TestCandlesAscendingUnique: two streams writing one key (an option chart
+// subscribed twice, 2026-12-16) interleave out of order and repeat times; the
+// store must still hand back one candle per time, ascending.
+func TestCandlesAscendingUnique(t *testing.T) {
+	s := New()
+	for _, m := range []int{0, 2, 4, 1, 3, 0, 4, 2} {
+		s.AddHistorical("OPT", fmt.Sprintf("2026-04-09 09:4%d:00", m), float64(m), float64(m), float64(m), float64(m), 0, 0, 0)
+	}
+	c := s.Candles("OPT")
+	if len(c) != 5 {
+		t.Fatalf("want 5 unique candles, got %d", len(c))
+	}
+	for i := 1; i < len(c); i++ {
+		if !c[i].Timestamp.After(c[i-1].Timestamp) {
+			t.Fatalf("not strictly ascending at %d: %v then %v", i, c[i-1].Timestamp, c[i].Timestamp)
+		}
+	}
+	for i, x := range c {
+		if x.Close != float64(i) {
+			t.Errorf("candle %d holds the wrong bar: %+v", i, x)
+		}
+	}
+}
+
+// TestClear drops both the history and the unfinished bar, so a stream
+// reopened on the same key starts from nothing of the previous one.
+func TestClear(t *testing.T) {
+	s := New()
+	s.AddHistorical("OPT", ts0, 1, 1, 1, 1, 0, 0, 0)
+	s.UpdateLive("OPT", ts1, 2, 2, 2, 2, 0, 0, 0)
+	s.AddHistorical("SPY", ts0, 1, 1, 1, 1, 0, 0, 0)
+
+	s.Clear("OPT")
+	if n := s.Len("OPT"); n != 0 {
+		t.Errorf("history kept %d candles after Clear", n)
+	}
+	if _, ok := s.Pending("OPT"); ok {
+		t.Error("pending bar kept after Clear")
+	}
+	if s.Len("SPY") != 1 {
+		t.Error("Clear touched another symbol")
 	}
 }

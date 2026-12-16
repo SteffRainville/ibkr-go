@@ -116,6 +116,11 @@ func (s *Session) SubscribeOptionBars(symbol, right string, strike float64, expi
 	}
 	contract := makeOptionContract(sym, ibRight, strike, expiry)
 
+	// The backfill below re-sends the whole window, so start the key empty:
+	// a previous stream's history and the unfinished bar it left behind would
+	// otherwise be merged into the new series.
+	s.Candles.Clear(storeKey)
+
 	s.onDemand.mu.Lock()
 	reqID := s.nextReqID()
 	s.onDemand.reqSymbol[reqID] = storeKey
