@@ -125,6 +125,13 @@ type OptionQuote struct {
 	// place an option IV is observed — there is no background leg accumulating
 	// one per watchlist row any more — and the trade log records it per entry.
 	IV float64
+	// Volume is the contracts traded in this contract so far today, and
+	// OpenInterest the contracts open at the last settlement (yesterday's, fixed
+	// all day), both as IB reported them during the entry probe. The Has* flags
+	// tell "not reported before the probe resolved" apart from a genuine 0 — a
+	// strike nobody has traded yet today. Recorded per entry, never traded on.
+	Volume, OpenInterest       int64
+	HasVolume, HasOpenInterest bool
 	// BidTime/AskTime record when each side last actually ticked (not when this
 	// struct was built) — the freshness signal callers use to tell a genuinely
 	// live quote from a stale one that just hasn't been overwritten yet on a thin

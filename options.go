@@ -285,6 +285,13 @@ type deltaCandidate struct {
 	last       float64 // today's LAST tick only — never CLOSE; display only (Failed Buy detail)
 	ready      bool
 
+	// volume / openInterest are the contract's day volume (tick 8, default)
+	// and open interest (tick 27/28, generic tick 101) — recorded on the entry
+	// quote, never consulted by deltaCandidatesSettled: waiting for them would
+	// slow every entry for a number that is only logged.
+	volume, openInterest       int64
+	hasVolume, hasOpenInterest bool
+
 	// errCode/errMsg record an IB error delivered against this candidate's
 	// reqID (noteCandidateError). Purely diagnostic: they are what lets
 	// classifyCandidateErrors tell "IB refused for lack of subscription

@@ -164,8 +164,9 @@ func (s *Session) TickSnapshotEnd(reqID int64) {
 func (s *Session) TickString(reqID int64, tickType int64, value string) {}
 
 // TickSize handles size ticks: stamps option-leg liveness (both the deadleg
-// tracker and the shared Book, for options AND stocks) and captures daily
-// volume for scanner enrichment snapshots.
+// tracker and the shared Book, for options AND stocks), captures daily
+// volume for scanner enrichment snapshots, and an entry-probe candidate's day
+// volume and open interest (noteCandidateSize).
 func (s *Session) TickSize(reqID int64, tickType int64, size ibapi.Decimal) {
 	// Size ticks are the most valuable liveness signal available — they keep
 	// arriving on a liquid line whose price is flat, which is precisely the
@@ -176,6 +177,9 @@ func (s *Session) TickSize(reqID int64, tickType int64, size ibapi.Decimal) {
 	s.optChain.mu.Lock()
 	s.touchOptionLegLocked(reqID, time.Now())
 	optKey, isOption := s.optionKeyForReqIDLocked(reqID)
+	if cand, ok := s.optChain.deltaCands[reqID]; ok {
+		noteCandidateSize(cand, tickType, size.Int())
+	}
 	s.optChain.mu.Unlock()
 
 	if s.book != nil {
@@ -193,6 +197,28 @@ func (s *Session) TickSize(reqID int64, tickType int64, size ibapi.Decimal) {
 			entry.volume = size.Int()
 		}
 		s.scanner.mu.Unlock()
+	}
+}
+
+// noteCandidateSize records an entry-probe candidate's day volume and open
+// interest. IB reports an option contract's open interest on the tick of its
+// own right — 27 for a call, 28 for a put — so the other one is ignored.
+// Caller holds s.optChain.mu.
+func noteCandidateSize(cand *deltaCandidate, tickType, size int64) {
+	if size < 0 {
+		return
+	}
+	switch tickType {
+	case ibapi.VOLUME, ibapi.DELAYED_VOLUME:
+		cand.volume, cand.hasVolume = size, true
+	case ibapi.OPTION_CALL_OPEN_INTEREST:
+		if cand.right == "call" {
+			cand.openInterest, cand.hasOpenInterest = size, true
+		}
+	case ibapi.OPTION_PUT_OPEN_INTEREST:
+		if cand.right == "put" {
+			cand.openInterest, cand.hasOpenInterest = size, true
+		}
 	}
 }
 

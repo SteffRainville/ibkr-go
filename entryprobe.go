@@ -46,6 +46,11 @@ const (
 	// always closes done within milliseconds of its deadline; this exists only
 	// so a defect cannot park a robot forever.
 	probeJoinSafety = 2 * time.Second
+
+	// probeGenericTicks asks for open interest (generic tick 101 → ticks 27/28)
+	// on every entry-probe line, so the entry quote can carry it. It costs no
+	// extra market-data line.
+	probeGenericTicks = "101"
 )
 
 // ResolveEntryStrike returns the contract nearest the caller's target delta,
@@ -157,7 +162,9 @@ func (s *Session) runProbe(sel selector, expiry string, strikes []float64, deadl
 		s.optChain.deltaCands[reqID] = cand
 		cands = append(cands, cand)
 		s.optionLog.Printf("Option: entry delta candidate %s %s strike=%.2f expiry=%s (reqID=%d)", symbol, right, st, expiry, reqID)
-		s.client.ReqMktData(reqID, makeOptionContract(symbol, ibRight, st, expiry), "", false, false, nil)
+		// Generic tick 101 adds the contract's open interest (ticks 27/28) on the
+		// same line; the day volume (tick 8) comes with the default ticks.
+		s.client.ReqMktData(reqID, makeOptionContract(symbol, ibRight, st, expiry), probeGenericTicks, false, false, nil)
 	}
 	s.optChain.mu.Unlock()
 	if len(cands) == 0 {
@@ -217,7 +224,8 @@ func (s *Session) resolveDeltaCandidates(sel selector, cands []*deltaCandidate) 
 	// The bid/ask arrived during this bounded probe, so now is an accurate
 	// freshness stamp for them.
 	now := time.Now()
-	q := OptionQuote{Strike: best.strike, Expiry: best.expiry, Bid: best.bid, Ask: best.ask, Last: best.last, Delta: best.delta, IV: best.iv, BidTime: now, AskTime: now}
+	q := OptionQuote{Strike: best.strike, Expiry: best.expiry, Bid: best.bid, Ask: best.ask, Last: best.last, Delta: best.delta, IV: best.iv, BidTime: now, AskTime: now,
+		Volume: best.volume, HasVolume: best.hasVolume, OpenInterest: best.openInterest, HasOpenInterest: best.hasOpenInterest}
 	outcome := EntryStrikeResult{OK: true}
 	if !q.Valid() {
 		// A winner on delta with no two-sided price: the contract IS quoting
