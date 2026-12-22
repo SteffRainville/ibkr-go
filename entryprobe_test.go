@@ -8,11 +8,13 @@
 package ibkr
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/SteffRainville/ibkr-go/eventbus"
+	"github.com/SteffRainville/ibkr-go/mdlines"
 )
 
 // newProbeTestSession: one SPY put selector (id 1, busIdx 0, δ 0.40), a chain
@@ -273,5 +275,26 @@ func TestDeltaCandidatesSettled_RejectedCountsAsReported(t *testing.T) {
 	cands = append(cands, &deltaCandidate{})
 	if deltaCandidatesSettled(cands, 0.40) {
 		t.Fatal("settled while a live candidate had not yet reported")
+	}
+}
+
+// 2026-12-22: the app's cap said 100 on an account allowed 200, and the message
+// read as an IBKR refusal. Our own limit must name itself.
+func TestResolveEntryStrike_OwnLineLimitIsNotBlamedOnIBKR(t *testing.T) {
+	sub := newTestSubscriber()
+	s := newProbeTestSession(sub)
+	_, max := s.mdLines.Status()
+	for i := range max {
+		s.mdLines.GrantGuaranteed(int64(900000+i), mdlines.CategoryPosition)
+	}
+
+	_, res := s.ResolveEntryStrike(sub, "SPY", "put", time.Second)
+	if res.Reason != entryFailAppLineLimit || res.IBCode != 0 {
+		t.Fatalf("got %+v, want reason %q and no IB code", res, entryFailAppLineLimit)
+	}
+	for _, want := range []string{"this app's own", "NOT by IBKR", "100/100"} {
+		if !strings.Contains(res.Detail, want) {
+			t.Errorf("Detail = %q, missing %q", res.Detail, want)
+		}
 	}
 }

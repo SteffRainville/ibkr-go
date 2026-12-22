@@ -72,6 +72,15 @@ func TestClassifyCandidateErrors(t *testing.T) {
 			wantCode:   420,
 		},
 		{
+			name: "IBKR's line limit outranks a bad contract",
+			candidates: []*deltaCandidate{
+				failed(600, 200, "No security definition has been found"),
+				failed(601, 101, "Max number of tickers has been reached"),
+			},
+			wantReason: entryFailIBKRLineLimit,
+			wantCode:   101,
+		},
+		{
 			name: "a bad contract outranks a pacing error",
 			candidates: []*deltaCandidate{
 				failed(600, 420, "Invalid Real-time Query"),
@@ -127,6 +136,10 @@ func TestClassifyEntryIBCode(t *testing.T) {
 	}
 	if got := classifyEntryIBCode(200); got != entryFailContractInvalid {
 		t.Errorf("classifyEntryIBCode(200) = %q, want %q", got, entryFailContractInvalid)
+	}
+	// IB's own line limit must never be confused with this app's cap.
+	if got := classifyEntryIBCode(101); got != entryFailIBKRLineLimit {
+		t.Errorf("classifyEntryIBCode(101) = %q, want %q", got, entryFailIBKRLineLimit)
 	}
 	for _, code := range []int64{100, 162, 321, 322, 420} {
 		if got := classifyEntryIBCode(code); got != entryFailMDError {

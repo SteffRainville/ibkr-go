@@ -168,8 +168,10 @@ func (s *Session) runProbe(sel selector, expiry string, strikes []float64, deadl
 	}
 	s.optChain.mu.Unlock()
 	if len(cands) == 0 {
-		return OptionQuote{}, EntryStrikeResult{Reason: entryFailNoMDLines,
-			Detail: fmt.Sprintf("market-data line budget refused all %d probe candidates for %s %s", len(picks), symbol, right)}
+		used, max := s.mdLines.Status()
+		return OptionQuote{}, EntryStrikeResult{Reason: entryFailAppLineLimit,
+			Detail: fmt.Sprintf("Blocked by this app's own max_market_data_lines limit (%d/%d in use), NOT by IBKR: no quote request was sent for %s %s",
+				used, max, symbol, right)}
 	}
 
 	const pollInterval = 100 * time.Millisecond

@@ -324,7 +324,7 @@ func (l *Ledger) GrantProbe(reqID int64) bool {
 	}
 	used, max := len(l.lines), l.max
 	l.mu.Unlock()
-	log.Printf("mdlines: WARNING probe refused — %d/%d lines in use, at the hard cap", used, max)
+	log.Printf("mdlines: WARNING probe blocked by this app's own line limit (not by IBKR) — %d/%d lines in use", used, max)
 	return false
 }
 

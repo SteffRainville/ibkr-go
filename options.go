@@ -366,9 +366,14 @@ const (
 	entryFailDeltaTargetATM = "option_delta_target_atm"
 	// entryFailNoCandidates — selectStrikeCandidates found no strike to probe.
 	entryFailNoCandidates = "option_no_candidates"
-	// entryFailNoMDLines — every GrantProbe was refused; the market-data line
-	// budget is exhausted and nothing was preemptible.
-	entryFailNoMDLines = "option_no_md_lines"
+	// entryFailAppLineLimit — OUR side: every GrantProbe was refused by this
+	// app's own line cap (Options.MaxMarketDataLines), so nothing was ever sent
+	// to IB. Was "option_no_md_lines" until 2026-12-22, which read as an IB
+	// refusal while the cap was simply set below the account's allowance.
+	entryFailAppLineLimit = "option_app_line_limit"
+	// entryFailIBKRLineLimit — IB's side: it answered a probe with error 101,
+	// the account's market-data line allowance is used up.
+	entryFailIBKRLineLimit = "option_ibkr_line_limit"
 	// entryFailSiblingFailed — joined a sibling's in-flight probe that did not
 	// finish in time. The owner always finishes by its deadline, so this means
 	// an internal defect (see probeJoinSafety).
@@ -391,11 +396,17 @@ var subscriptionErrorCodes = map[int64]bool{
 	354: true, 10089: true, 10090: true, 10167: true, 10168: true, 10197: true,
 }
 
+// errCodeMaxTickers is IB's "Max number of tickers has been reached": the
+// account's market-data line allowance, which TWS's own watchlists share.
+const errCodeMaxTickers = 101
+
 // classifyEntryIBCode maps one IB error code to its entry-failure reason.
 func classifyEntryIBCode(code int64) string {
 	switch {
 	case subscriptionErrorCodes[code]:
 		return entryFailNoSubscription
+	case code == errCodeMaxTickers:
+		return entryFailIBKRLineLimit
 	case code == 200:
 		return entryFailContractInvalid
 	default:
@@ -410,6 +421,8 @@ func classifyEntryIBCode(code int64) string {
 func entryFailRank(reason string) int {
 	switch reason {
 	case entryFailNoSubscription:
+		return 4
+	case entryFailIBKRLineLimit:
 		return 3
 	case entryFailContractInvalid:
 		return 2
@@ -426,7 +439,7 @@ func entryFailRank(reason string) int {
 // the one the old code could never distinguish from the rest.
 func classifyCandidateErrors(candidates []*deltaCandidate) EntryStrikeResult {
 	best := EntryStrikeResult{Reason: entryFailQuoteTimeout}
-	best.Detail = fmt.Sprintf("IB returned no quote and no error within the probe window (%d candidate strikes)", len(candidates))
+	best.Detail = fmt.Sprintf("IBKR accepted the request but sent no quote and no error within the probe window (%d candidate strikes)", len(candidates))
 	bestRank := 0
 
 	for _, c := range candidates {
@@ -441,7 +454,7 @@ func classifyCandidateErrors(candidates []*deltaCandidate) EntryStrikeResult {
 		bestRank = rank
 		best = EntryStrikeResult{
 			Reason: reason,
-			Detail: fmt.Sprintf("IB %d on %s %s strike %.2f: %s", c.errCode, c.symbol, c.right, c.strike, c.errMsg),
+			Detail: fmt.Sprintf("IBKR error %d on %s %s strike %.2f: %s", c.errCode, c.symbol, c.right, c.strike, c.errMsg),
 			IBCode: c.errCode,
 		}
 	}
